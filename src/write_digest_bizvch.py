@@ -119,6 +119,10 @@ def main():
             log.ok(f"回读校验：{'全部一致 ✓' if ok else '有不一致 ✗'}")
             shot(pg, SHOT_DIR, f"bizvch_digest_{args.inv}", log)
 
+            # 其他业务收入(6051.*)行核算维度：改不动直接抛错，不保存
+            log.info("---- 核算维度（其他业务收入 6051.*）----")
+            ui.fix_other_income_detail(log=log, entries=ui.read_voucher_entries())
+
             if args.go and ok:
                 ui.save_voucher()
                 pg.wait_for_timeout(3000)

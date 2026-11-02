@@ -114,6 +114,10 @@ def main():
             log.info(f"  [{i}] 改后摘要 = {after[i].get('FEXPLANATION')!r}")
         shot(pg, SHOT_DIR, "gy3_5_digest_done", log)
 
+        # 其他业务收入(6051.*)行核算维度：改不动直接抛错，不保存
+        log.info("---- 核算维度（其他业务收入 6051.*）----")
+        ui.fix_other_income_detail(log=log, entries=ui.read_voucher_entries())
+
         if args.go:
             ui.save_voucher()
             pg.wait_for_timeout(3000)

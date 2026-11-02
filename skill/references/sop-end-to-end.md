@@ -139,6 +139,7 @@ read_voucher_report() / voucher_report_errors()
 凭证生成报告列表 → 勾行 → click_menu("查看业务凭证") → 业务凭证列表
 → 勾行 → click_menu("查看总账凭证") → ★标签「凭证 - 修改」（唯一可写页）
 → 逐个分录行：双击摘要格 → input[id$="-FENTITY_FEXPLANATION_c"] → fill + Enter
+→ 若含 6051.*（其他业务收入）行：改该行「核算维度」→ 0101001-009/原材料（见 5.1）
 → click_menu("保存")   # 凭证：保存 ≠ 提交 ≠ 审核
 ```
 
@@ -146,14 +147,38 @@ read_voucher_report() / voucher_report_errors()
 与 `config.yaml: rules.digest_scope=all_rows` 一致。空行（占位行）不动。
 「销项税额」那行原本是「销售发票」，也要一并覆盖。
 
+### 5.1 ★ 其他业务收入(6051.*)行的核算维度（2026-11-02 补进链路）
+
+**为什么必须做**：含原材料行的凭证会多出一行 `6051.02 其他业务收入`，金蝶给它的核算维度
+默认是错值（`CDTL-001/成都天龙凭证用`），必须统一改成 **`0101001-009/原材料`**。
+这一步与摘要是**同一张凭证、同一个可写页**，所以放在摘要之后、保存之前做，只保存一次。
+
+**绝对不能填编码**：直接往「核算维度」单元格里打 `0101001-009` 是行不通的（实测无效）。
+必须走 F7：双击单元格 → 点右侧「三个点」`input.ui-cloumn-editor-icon`
+→ 弹「维度数据录入」对话框（`data-kdformid="BD_ACCTITEMEDITMETA"`）
+→ 在「项目」Kendo ComboBox 的 `input.k-input` 里输编码 → 点下拉匹配行 → 点「确定」。
+完整实测步骤见 `SKILL.md` §五之十三。
+
+**代码**：`steps.py`
+- `fix_other_income_detail(target=None, retries=3)` —— 找 6051 行、逐行改、回读，**3 轮仍不符抛错**
+- `_set_entry_detail_id(idx, target)` —— F7 交互本体（旧实现走到探测就 `return False`，等于死代码）
+- `_detail_cell()` / `_detail_ok()` —— 单元格定位与回读判据（认「编码+名称」或仅名称）
+
+**已接入**：`write_digest.py`（默认开，`--skip-detail` 可关、`--detail` 可换目标）、
+`write_digest_by_vchno.py`、`write_digest_bizvch.py`、`gy3_5_digest.py`、`run_ar_voucher_batch.py`。
+临时绕过：环境变量 `KD_SKIP_DETAIL=1`（只在确认要手工补时用）。
+
 **验收判据**：
 1. 每行摘要回读 = 目标文本
-2. 借贷仍平衡（改摘要不动金额）
-3. 凭证已保存
+2. 所有 6051.* 行的 `FDETAILID` 回读 = `0101001-009/原材料`
+3. 借贷仍平衡（两项修改都不动金额）
+4. 凭证已保存；服务端回读 `FDETAILID=103198`（错值是 106284）
 
 **失败怎么办**：
 - 摘要格进不了编辑态 → 你很可能在「业务凭证 - 查看」（只读页），
   必须切到「凭证 - 修改」；且在该只读页**按 Esc 会直接关掉整个页面**
+- 「三个点」点不开 / 对话框没出现 → 先确认双击真的进了编辑态（单元格出现 `input.k-textbox`），
+  再点三个点；不要退化成"直接填编码"
 - 单头字段（账簿/凭证字/凭证号/期间）不在 `span[data-field]` 里，只能抓容器 innerText
 
 ## 6. 阶段六：全链核验 + 清场

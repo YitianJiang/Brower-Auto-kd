@@ -835,9 +835,20 @@ const win = [...document.querySelectorAll('.k-window')].filter(vis)
 8. **服务端回读铁证**：`ExecuteBillQuery GL_VOUCHER` 按摘要+`FACCOUNTID.FNumber='6051.02'`
    过滤，读 `FDETAILID` 应为 **103198**（错值是 106284）。
 
-**代码位置**：项目侧旧 `fix_other_income_detail()`（弱可见性 `filter(vis)[0]`，会命中残留
-成都天龙凭证表 → 已撤销）。**现在交互摸清，可据此重写一个 `fix_other_income_dim.py`**
-（按摘要/应收单定位凭证 → 逐行双击 FDETAILID → 走上述 F7 流程）。
+**代码位置（2026-11-02 已落地，不再是待办）**：`steps.py`
+- `_set_entry_detail_id(idx, target)` —— 上述 F7 交互本体。**旧实现是死代码**：
+  双击后一路只打探测日志，末尾无条件 `return False`，等于永远改不动。
+- `fix_other_income_detail(target="0101001-009/原材料", retries=3)` —— 找 6051.* 行
+  → 逐行改 → **回读校验，3 轮仍不符抛错**（SF-54），绝不静默保存。
+- `_detail_cell()` / `_detail_ok()` —— 单元格定位（含 `elementFromPoint` 前台判定，
+  避免命中残留编辑框 SF-55）与回读判据（认「编码+名称」或仅名称）。
+
+**已接入链路**：`write_digest.py`（默认开；`--skip-detail` 关、`--detail` 换目标）、
+`write_digest_by_vchno.py`、`write_digest_bizvch.py`、`gy3_5_digest.py`、`run_ar_voucher_batch.py`。
+统一在**摘要写完、保存凭证之前**执行（同一页、只保存一次）。临时绕过 `KD_SKIP_DETAIL=1`。
+
+⚠️ **别只改摘要就保存**：含原材料行的凭证会多出 `6051.02` 一行，其核算维度默认是
+`CDTL-001/成都天龙凭证用`。漏改不会报错，只会把错维度带进账里。
 
 ## 六、工程约定
 

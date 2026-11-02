@@ -11,6 +11,7 @@
     在此之前调用会抛 NotImplementedError，防止脚本瞎跑。
 """
 import json
+import os
 import time
 from playwright.sync_api import Page, TimeoutError as PWTimeout
 
@@ -4069,107 +4070,213 @@ class KingdeeUI:
         """改凭证分录摘要（兼容旧名）"""
         return self.set_entry_digest(digest_text, rows=rows)
 
-    def fix_other_income_detail(self, target="0101001-009/原材料", log=None, entries=None):
+    def fix_other_income_detail(self, target=None, log=None, entries=None, retries=3):
         """
         修正「其他业务收入」行的核算维度（FDETAILID）。
 
-        背景（2026-10-04 用户定）：凭证里若有一行科目是「其他业务收入」（编码 6051 开头，
-        如 6051.02），该行的核算维度不能用默认值（默认是「CDTL-001/成都天龙凭证用」之类的
-        错误值），必须统一改成「0101001-009/原材料」。
+        背景（2026-10-04 用户定）：凭证里科目以 6051 开头的行（如 6051.02 其他业务收入），
+        核算维度不能留默认值（默认是「CDTL-001/成都天龙凭证用」之类错值），
+        必须统一改成「0101001-009/原材料」。
 
-        entries: 可选，传入已读好的分录（run_one 里写摘要前已读一次，避免二次读的时序问题）。
+        ★ 2026-11-02：此前本方法**从未被任何链路调用**，且 `_set_entry_detail_id`
+          走到探测就 `return False`（等于永远改不动）。现按 SKILL §五之十三 的
+          F7 ComboBox 流程重写，并接进 write_digest / write_digest_by_vchno 等脚本。
+        ★ 铁律：写完必须回读，不符重试 ≤retries 轮，仍不符**抛错**（SF-54），绝不静默保存。
+
+        entries: 可选，传入已读好的分录（避免二次读的时序问题）。
         """
         log = log or self.log
+        target = target or self.DETAIL_TARGET_DEFAULT
+        if os.environ.get("KD_SKIP_DETAIL") == "1":
+            log.warn("  KD_SKIP_DETAIL=1，跳过核算维度修正（仅在确认要手工补时使用）")
+            return []
         if entries is None:
             entries = self.read_voucher_entries()
         if not entries:
             raise RuntimeError("读不到凭证分录")
-        # 诊断：打印每行科目编码
-        log.info(f"  分录科目序列：{[ (e.get('FACCOUNTID') or '') for e in entries ]}")
-        targets = []
-        for i, e in enumerate(entries):
-            acct = (e.get("FACCOUNTID") or "").strip()
-            if acct.startswith("6051"):
-                targets.append(i)
+        log.info(f"  分录科目序列：{[(e.get('FACCOUNTID') or '') for e in entries]}")
+        targets = [i for i, e in enumerate(entries)
+                   if (e.get("FACCOUNTID") or "").strip().startswith("6051")]
         if not targets:
-            log.info("  无「其他业务收入」行，跳过核算维度修正")
+            log.info("  无「其他业务收入」(6051.*) 行，跳过核算维度修正")
             return []
 
-        log.info(f"  其他业务收入行 {targets}，需改核算维度 → {target!r}")
-        changed = []
-        for i in targets:
-            cur = (entries[i].get("FDETAILID") or "").strip()
-            if cur == target:
-                log.info(f"  第 {i} 行核算维度已是 {target!r}，跳过")
-                continue
-            if self._set_entry_detail_id(i, target):
-                changed.append(i)
-        return changed
+        log.info(f"  其他业务收入行 {targets}，目标核算维度 → {target!r}")
+        bad = [i for i in targets if not self._detail_ok(i, target)]
+        for attempt in range(1, retries + 1):
+            if not bad:
+                break
+            log.info(f"  第 {attempt}/{retries} 轮修正：行 {bad}")
+            for i in bad:
+                self._set_entry_detail_id(i, target)
+            self.page.wait_for_timeout(800)
+            bad = [i for i in targets if not self._detail_ok(i, target)]
+        if bad:
+            vals = [(i, (self._detail_cell(i) or {}).get("v")) for i in bad]
+            raise RuntimeError(
+                f"其他业务收入行核算维度修正失败（{retries} 轮后仍不符）：{vals} —— 已停止，凭证未保存")
+        log.ok(f"  核算维度已全部改为 {target!r} 并回读一致 ✓")
+        return targets
+
+    # 其他业务收入（6051.*）行核算维度的目标值（用户 2026-10-04 定）
+    DETAIL_TARGET_DEFAULT = "0101001-009/原材料"
+
+    @staticmethod
+    def _detail_norm(s):
+        return str(s or "").replace(" ", "").replace("\u3000", "").strip()
+
+    def _detail_cell(self, idx):
+        """取第 idx 行核算维度格的坐标 / 当前值 / 是否在前台。"""
+        js = self._INVISIBLE + """(i) => {
+            const g = Array.from(document.querySelectorAll('table.k-selectable')).filter(vis)[0];
+            if (!g) return {err:'no visible grid'};
+            const tr = Array.from(g.querySelectorAll('tbody tr'))[i];
+            if (!tr) return {err:'row out of range '+i};
+            const s = tr.querySelector('span[data-field="FDETAILID"]');
+            if (!s) return {err:'no detail cell'};
+            s.scrollIntoView({block:'center'});
+            const r = s.getBoundingClientRect();
+            const x = Math.round(r.x + r.width/2), y = Math.round(r.y + r.height/2);
+            const t = document.elementFromPoint(x, y);
+            return {x: x, y: y, v: (s.innerText||'').trim(),
+                    onTop: !!(t && (s===t || s.contains(t) || t.contains(s)))};
+        }"""
+        return eval_all_frames(self.page, js, idx)
+
+    def _detail_ok(self, idx, target):
+        """回读：第 idx 行核算维度是否等于目标（编码 + 名称）"""
+        info = self._detail_cell(idx) or {}
+        v = self._detail_norm(info.get("v"))
+        code = target.split("/")[0]
+        name = target.split("/")[1] if "/" in target else ""
+        return v == self._detail_norm(target) or (code in v and (not name or name in v))
 
     def _set_entry_detail_id(self, idx, target):
-        """双击第 idx 行 FDETAILID 单元格 → 清空 → 输入名称 → 选中目标。返回是否改成功。"""
-        code = target.split("/")[0]   # "0101001-009"
-        name = target.split("/")[1] if "/" in target else ""   # "原材料"
-        # 取 FDETAILID 单元格坐标
-        pos = eval_all_frames(self.page, self._INVISIBLE + """(i) => {
+        """把第 idx 行核算维度改成 target（"编码/名称"），返回是否真的改成功。
+
+        ★ 2026-11-02 重写：**直接往单元格填编码行不通**（SKILL §五之十三 实测）。
+          正确路径：双击单元格进编辑态 → 点右侧「三个点」input.ui-cloumn-editor-icon
+          → 弹「维度数据录入」对话框（BD_ACCTITEMEDITMETA）→ 在「项目」这个 Kendo ComboBox
+          的 input.k-input 里输入编码 → 点下拉里匹配行 → 点「确定」→ 回读单元格。
+          旧实现走到「输入名称后打日志」就 return False，等于永远改不动。
+        """
+        code = target.split("/")[0]
+        name = target.split("/")[1] if "/" in target else ""
+        info = self._detail_cell(idx)
+        if not isinstance(info, dict) or info.get("err"):
+            self.log.warn(f"第 {idx} 行核算维度定位失败：{info}")
+            return False
+        if self._detail_ok(idx, target):
+            self.log.info(f"第 {idx} 行核算维度已是 {target!r}，跳过")
+            return True
+        self.log.info(f"  第 {idx} 行核算维度 当前={info.get('v')!r} → 目标 {target!r}")
+
+        # ① 双击进编辑态
+        self.page.mouse.dblclick(info["x"], info["y"])
+        self.page.wait_for_timeout(1200)
+
+        # ② 点「三个点」（只在这行里找，避免命中别人的残留编辑框 —— SF-55）
+        icon = eval_all_frames(self.page, self._INVISIBLE + """(i) => {
             const g = Array.from(document.querySelectorAll('table.k-selectable')).filter(vis)[0];
-            if (!g) return {err:'no grid'};
-            const tr = Array.from(g.querySelectorAll('tbody tr'))[i];
-            if (!tr) return {err:'no row '+i};
-            const dt = tr.querySelector('span[data-field="FDETAILID"]');
-            if (!dt) return {err:'no detail cell'};
-            dt.scrollIntoView({block:'center'});
-            const b = dt.getBoundingClientRect();
-            return {x: Math.round(b.x + b.width/2), y: Math.round(b.y + b.height/2),
-                    v: (dt.innerText||'').trim()};
+            const tr = g ? Array.from(g.querySelectorAll('tbody tr'))[i] : null;
+            let cand = tr ? Array.from(tr.querySelectorAll('input.ui-cloumn-editor-icon')).filter(vis) : [];
+            if (!cand.length) cand = Array.from(document.querySelectorAll('input.ui-cloumn-editor-icon')).filter(vis);
+            const e = cand[0];
+            if (!e) return {err:'no editor icon'};
+            const r = e.getBoundingClientRect();
+            const x = Math.round(r.x + r.width/2), y = Math.round(r.y + r.height/2);
+            const t = document.elementFromPoint(x, y);
+            return {x: x, y: y, onTop: !!(t && (e===t || e.contains(t) || t.contains(e)))};
         }""", idx)
-        if not isinstance(pos, dict) or pos.get("err"):
-            self.log.warn(f"第 {idx} 行 FDETAILID 定位失败：{pos}")
+        if not isinstance(icon, dict) or icon.get("err"):
+            self.log.warn(f"  双击后没找到「三个点」按钮：{icon}")
             return False
-        self.log.info(f"  第 {idx} 行 FDETAILID 当前={pos.get('v')!r} → 双击 @{pos['x']},{pos['y']}")
-        self.page.mouse.dblclick(pos["x"], pos["y"])
-        self.page.wait_for_timeout(1500)
+        if not icon.get("onTop"):
+            self.log.warn("  「三个点」被遮挡（不在前台），仍尝试点击")
+        self.page.mouse.click(icon["x"], icon["y"])
+        self.page.wait_for_timeout(1800)
 
-        # 定位双击后出现的编辑框（k-textbox，id 尾 -FENTITY_FDETAILID_c）
-        box = eval_all_frames(self.page, self._INVISIBLE + """() => {
-            const inp = Array.from(document.querySelectorAll('input[id$="-FENTITY_FDETAILID_c"]')).filter(vis)[0];
-            if (!inp) return null;
-            const b = inp.getBoundingClientRect();
-            return {x: Math.round(b.x + b.width/2), y: Math.round(b.y + b.height/2),
-                    v: inp.value, cls: (inp.className||'').toString()};
+        # ③ 定位对话框里的「项目」ComboBox 与「确定」按钮
+        dlg = eval_all_frames(self.page, self._INVISIBLE + """() => {
+            const box = Array.from(document.querySelectorAll('.k-window')).filter(vis)
+                .find(w => (w.innerText||'').indexOf('维度数据录入') >= 0
+                        || w.querySelector('[data-kdformid="BD_ACCTITEMEDITMETA"]'));
+            if (!box) return {err:'no dialog'};
+            const wrap = box.querySelector('[data-kdformid="BD_ACCTITEMEDITMETA"]') || box;
+            const inp = wrap.querySelector('span.k-dropdown-wrap input.k-input')
+                     || wrap.querySelector('input.k-input');
+            const disp = wrap.querySelector('span.ui-poplistedit-displayname');
+            const btns = Array.from(box.querySelectorAll('a')).filter(vis)
+                .filter(a => (a.innerText||'').trim() === '确定');
+            const c = e => { const r = e.getBoundingClientRect();
+                return {x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2)}; };
+            return {inp: inp ? c(inp) : null,
+                    ok: btns.length ? c(btns[0]) : null,
+                    name: disp ? (disp.innerText||'').trim() : null,
+                    text: (box.innerText||'').slice(0, 120)};
         }""")
-        if not box:
-            self.log.warn("  双击后没出现 FDETAILID 编辑框")
+        if not isinstance(dlg, dict) or dlg.get("err"):
+            self.log.warn(f"  没弹出「维度数据录入」对话框：{dlg}")
             return False
-        self.log.info(f"  编辑框出现：value={box.get('v')!r} cls={box.get('cls')!r}")
+        self.log.info(f"  对话框：当前={dlg.get('name')!r}")
+        if not dlg.get("inp") or not dlg.get("ok"):
+            self.log.warn("  对话框里没找到「项目」输入框或「确定」按钮")
+            return False
 
-        # 清空 + 输入名称，观察联想
-        self.page.mouse.click(box["x"], box["y"])
-        self.page.wait_for_timeout(300)
+        # ④ 在 ComboBox 里输入编码 → 点下拉匹配行
+        self.page.mouse.click(dlg["inp"]["x"], dlg["inp"]["y"])
+        self.page.wait_for_timeout(400)
         self.page.keyboard.press("Control+a")
         self.page.keyboard.press("Delete")
         self.page.wait_for_timeout(200)
-        self.page.keyboard.type(name, delay=120)
-        self.page.wait_for_timeout(3500)
-        # 探测联想列表 / 输入后的状态（更宽选择器 + 全 input + 所有可见弹窗/浮层）
-        after = eval_all_frames(self.page, self._INVISIBLE + """() => {
-            const inp = Array.from(document.querySelectorAll('input[id$="-FENTITY_FDETAILID_c"]')).filter(vis)[0];
-            const wins = Array.from(document.querySelectorAll('.k-window')).filter(vis)
-                .map(w => (w.innerText||'').trim().replace(/\\s+/g,' ').slice(0,120));
-            const items = Array.from(document.querySelectorAll('li')).filter(vis)
-                .map(li => (li.innerText||'').trim()).filter(t => t && t.length < 40).slice(0,30);
-            const panels = Array.from(document.querySelectorAll('.k-animation-container, .k-popup, .k-list-container')).filter(vis)
-                .map(p => (p.innerText||'').trim().replace(/\\s+/g,' ').slice(0,120));
-            const allInputs = Array.from(document.querySelectorAll('input')).filter(vis)
-                .map(e => ({id: e.id.slice(-40), v: e.value})).slice(0,20);
-            return {val: inp ? inp.value : null, wins, items, panels, allInputs};
-        }""")
-        self.log.info(f"  输入名称 {name!r} 后：val={after.get('val')!r}")
-        self.log.info(f"    wins={after.get('wins')}")
-        self.log.info(f"    items={after.get('items')}")
-        self.log.info(f"    panels={after.get('panels')}")
-        self.log.info(f"    allInputs={after.get('allInputs')}")
-        return False
+        self.page.keyboard.type(code, delay=120)
+        self.page.wait_for_timeout(2500)
+
+        pick = eval_all_frames(self.page, self._INVISIBLE + """() => {
+            const seen = [];
+            Array.from(document.querySelectorAll('td[role="gridcell"]')).filter(vis).forEach(td => {
+                const tr = td.closest('tr');
+                if (!tr || seen.indexOf(tr) >= 0) return;
+                seen.push(tr);
+            });
+            return {rows: seen.slice(0, 10).map(tr => {
+                const r = tr.getBoundingClientRect();
+                return {text: (tr.innerText||'').trim(),
+                        x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2)};
+            })};
+        }""") or {}
+        rows = pick.get("rows") or []
+        self.log.info(f"  下拉候选 {len(rows)} 行：{[str(r.get('text',''))[:26] for r in rows]}")
+        hit = next((r for r in rows if name and name in str(r.get("text", ""))), None) \
+            or next((r for r in rows if code and code in str(r.get("text", ""))), None) \
+            or (rows[0] if rows else None)
+        if hit:
+            self.page.mouse.click(hit["x"], hit["y"])
+            self.page.wait_for_timeout(1200)
+            self.log.info(f"  已点选下拉行：{str(hit.get('text',''))[:30]!r}")
+        else:
+            self.log.warn("  下拉没有候选，改用键盘 ↓ + Enter")
+            self.page.keyboard.press("ArrowDown")
+            self.page.wait_for_timeout(400)
+            self.page.keyboard.press("Enter")
+            self.page.wait_for_timeout(1000)
+
+        # ⑤ 确认对话框显示已变，再点「确定」
+        now = eval_all_frames(self.page, self._INVISIBLE + """() => {
+            const box = Array.from(document.querySelectorAll('.k-window')).filter(vis)
+                .find(w => (w.innerText||'').indexOf('维度数据录入') >= 0);
+            if (!box) return {err:'dialog gone'};
+            const disp = box.querySelector('span.ui-poplistedit-displayname');
+            return {name: disp ? (disp.innerText||'').trim() : null};
+        }""") or {}
+        self.log.info(f"  选完后对话框显示={now.get('name')!r}")
+        self.page.mouse.click(dlg["ok"]["x"], dlg["ok"]["y"])
+        self.page.wait_for_timeout(1500)
+
+        ok = self._detail_ok(idx, target)
+        self.log.info(f"  第 {idx} 行核算维度回读={(self._detail_cell(idx) or {}).get('v')!r} "
+                      f"{'✓' if ok else '✗'}")
+        return ok
 
     def save_voucher(self):
         self.guard.check("voucher_save", "凭证保存后进入总账")

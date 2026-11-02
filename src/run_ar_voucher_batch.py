@@ -275,6 +275,10 @@ def run_one(ui, kq, cust, ars, log):
     if not ok:
         raise RuntimeError("摘要回读不一致，未保存凭证")
 
+    # 其他业务收入(6051.*)行核算维度：改不动直接抛错，不保存
+    log.info("---- 核算维度（其他业务收入 6051.*）----")
+    ui.fix_other_income_detail(log=log, entries=ui.read_voucher_entries())
+
     ui.save_voucher()
     ui.page.wait_for_timeout(3000)
     log.ok("  凭证已保存（未提交未审核）")

@@ -73,6 +73,10 @@ def main():
     ap.add_argument("--company", required=True, help="单位名（摘要开头）")
     ap.add_argument("--go", action="store_true", help="写完保存凭证")
     ap.add_argument("--peek", action="store_true", help="只算摘要，不碰界面")
+    ap.add_argument("--detail", default="", help="其他业务收入(6051.*)行的核算维度，"
+                                                "默认 0101001-009/原材料")
+    ap.add_argument("--skip-detail", action="store_true",
+                    help="跳过核算维度修正（默认会改，改不动直接抛错不保存）")
     args = ap.parse_args()
 
     with sync_playwright() as p:
@@ -129,6 +133,14 @@ def main():
         for i in idxs:
             log.info(f"  [{i}] 改后 = {after[i].get('FEXPLANATION')!r}")
         log.ok(f"回读校验：{'全部一致 ✓' if ok else '有不一致 ✗'}")
+
+        # ★ 其他业务收入(6051.*)行的核算维度：只能走「三个点 + 维度数据录入」F7 流程，
+        #   不是填编码。改不动会抛错（不保存凭证），不会静默放过。
+        if not args.skip_detail:
+            log.info("---- 核算维度（其他业务收入 6051.*）----")
+            ui.fix_other_income_detail(target=args.detail or None, log=log,
+                                       entries=ui.read_voucher_entries())
+
         shot(pg, SHOT_DIR, f"digest_{args.ar_no}", log)
 
         if args.go and ok:
