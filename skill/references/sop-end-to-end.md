@@ -168,6 +168,11 @@ read_voucher_report() / voucher_report_errors()
 `write_digest_by_vchno.py`、`write_digest_bizvch.py`、`gy3_5_digest.py`、`run_ar_voucher_batch.py`。
 临时绕过：环境变量 `KD_SKIP_DETAIL=1`（只在确认要手工补时用）。
 
+**一条命令跑到底**：`push_chain.py --with-digest` 会在凭证生成后立刻调 `write_digest.py`
+（能接上的原因：`step_voucher` 故意保留「凭证生成报告列表」这个瞬时单槽，它就是摘要入口）。
+失败时会明确提示「凭证已生成，别重跑本命令」，只补摘要：`write_digest.py --ar-no … --company … --go`。
+批量脚本（`run_batch_*`）仍是自己分两步调，不需要这个开关。
+
 **验收判据**：
 1. 每行摘要回读 = 目标文本
 2. 所有 6051.* 行的 `FDETAILID` 回读 = `0101001-009/原材料`

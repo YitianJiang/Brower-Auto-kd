@@ -31,6 +31,13 @@ python src/push_chain.py --ar-no "AR105-202610-0046,AR105-202610-0050" \
 python src/write_digest.py --ar-no "AR105-202610-0046,AR105-202610-0050" \
     --company 桐乡市华淳贸易有限公司 --go
 
+# ★ 一条命令跑到底（2026-11-02 起）：凭证 → 摘要 → 其他业务收入核算维度
+#   原理：step_voucher 保留了「凭证生成报告列表」（瞬时单槽），write_digest 的入口就是它，
+#   所以紧接着调子进程能接上；失败会明确提示「凭证已生成、别重跑」，只补摘要即可。
+python src/push_chain.py --ar-no "AR105-202610-0046,AR105-202610-0050" \
+    --customer 桐乡市华淳贸易有限公司 \
+    --biz-date 2026-10-31 --invoice-date 2026-10-31 --step voucher --yes --with-digest
+
 参数速查
 --------
   --bill-nos      指定出库单号（逗号分隔）；给了它就不按日期筛
@@ -43,6 +50,8 @@ python src/write_digest.py --ar-no "AR105-202610-0046,AR105-202610-0050" \
   --step          跑到哪一步为止：receivable | invoice | voucher(默认，全链)
   --invoice-merge 用「分录合并」下推专票（**不建议**；默认不合并，故一般不用传任何参数）
   --ar-no         复用已有应收单号（跳过筛选/建单，只跑 invoice/voucher）
+  --with-digest   ★ 凭证生成后接着写摘要 + 改 6051.* 核算维度（内部调 write_digest.py）
+  --digest-company 摘要开头的单位全称（默认取 --customer，再退化为从应收单反查）
                   ★ 逗号分隔多张 = 同一单位多张应收单合并开一张票：
                     --ar-no "AR105-202610-0046,AR105-202610-0050"
                     行数期望取服务端明细行数合计、三项金额按多张合计精确校验
@@ -58,6 +67,7 @@ python src/write_digest.py --ar-no "AR105-202610-0046,AR105-202610-0050" \
 两者共用同一套 KingdeeUI 方法与 discount.py 计算模块。
 """
 import argparse
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -113,6 +123,11 @@ def parse_args():
                          "★ 支持逗号分隔多张：'AR1,AR2' = 同一单位多张应收单合并下推**一张**专票"
                          "（跨客户会直接报错；各单须均未下推过）")
     ap.add_argument("--yes", action="store_true", help="放行不可逆动作")
+    ap.add_argument("--with-digest", action="store_true",
+                    help="★ 凭证生成后**接着**写摘要 + 修正其他业务收入(6051.*)核算维度，"
+                         "一条命令跑完整链（内部调 write_digest.py，失败会明确告知别重跑）")
+    ap.add_argument("--digest-company", default="",
+                    help="摘要开头的单位全称（默认取 --customer，再退化为从应收单反查）")
     ap.add_argument("--dry-run", action="store_true", help="只读不写")
     ap.add_argument("--no-clean-tabs", action="store_true", help="结束后不清标签")
     return ap.parse_args()
@@ -1116,6 +1131,38 @@ def dry_run_report(ui, args):
     log.warn("--dry-run：全程只读，没有下推、没有保存")
 
 
+def _resolve_company(ui, ar_no, fallback=""):
+    """摘要开头的单位全称：优先命令行，其次从应收单反查（只读查询，无副作用）。"""
+    if fallback:
+        return fallback.strip()
+    try:
+        from kdquery import KdQuery
+        kq = KdQuery(ui.page)
+        first = str(ar_no).split(",")[0].strip()
+        rows = kq.rows("AR_receivable", "FBillNo,FCustomerID.FName",
+                       f"FBillNo = '{first}'", top=20)
+        if rows:
+            return str(rows[0].get("FCustomerID.FName") or "").strip()
+    except Exception as e:  # noqa: BLE001
+        log.warn(f"[摘要] 反查客户名失败：{e}")
+    return ""
+
+
+def _run_digest(ui, ar_no, company):
+    """调 write_digest.py 写摘要 + 改其他业务收入核算维度（子进程，与批量脚本同一条路）。"""
+    wd = Path(__file__).resolve().parent / "write_digest.py"
+    cmd = [sys.executable, str(wd), "--ar-no", ar_no, "--company", company, "--go"]
+    log.info(f"[摘要] {' '.join(cmd)}")
+    rc = subprocess.run(cmd, cwd=str(wd.parent.parent)).returncode
+    if rc != 0:
+        # 凭证已经生成了 —— 这里绝不能让人「重跑整条命令」，那会重复下推
+        raise RuntimeError(
+            f"摘要/核算维度写入失败（rc={rc}）。凭证已生成，**不要重跑本命令**；"
+            f"修好后单独补：python src/write_digest.py --ar-no {ar_no} "
+            f"--company {company} --go")
+    log.ok("[摘要] 摘要 + 其他业务收入(6051.*)核算维度 已写入并保存凭证")
+
+
 def run_invoice_stage(ui, args, ar_no, guard):
     """专票 → (可选)提交 → 凭证。--ar-no 复用已有应收单时也从这里进。"""
     inv_no = step_invoice(ui, args, ar_no)
@@ -1129,6 +1176,16 @@ def run_invoice_stage(ui, args, ar_no, guard):
 
     guard.check("voucher", "生成总账凭证")
     step_voucher(ui, inv_no)
+
+    # ★ 2026-11-02：可选一体跑 —— 凭证生成后立刻写摘要 + 改 6051.* 核算维度。
+    #   为什么能接上：step_voucher 保留了「凭证生成报告列表」（瞬时单槽，只能由
+    #   「生成凭证」弹出，搜不到、关了就再也打不开），write_digest 的入口正是它。
+    if getattr(args, "with_digest", False):
+        company = _resolve_company(ui, ar_no,
+                                   getattr(args, "digest_company", "") or args.customer)
+        if not company:
+            raise RuntimeError("--with-digest 缺客户全称：请加 --customer 或 --digest-company")
+        _run_digest(ui, ar_no, company)
     return inv_no
 
 
