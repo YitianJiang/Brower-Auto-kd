@@ -4001,6 +4001,44 @@ class KingdeeUI:
         }"""
         return eval_all_frames(self.page, js) or []
 
+    @staticmethod
+    def _accounts_incomplete(entries):
+        """分录里「有金额但科目为空」的行是否存在（= 读到的是重渲染中间态）。
+
+        ★ 2026-12-01 实测：改完摘要后立刻 read_voucher_entries()，4 行凭证只回读到
+          前 3 行科目（['1122','2221.01.02','6001.01.01.002','','',…]），第 4 行 6051.02
+          的科目格尚未重渲染 → 核算维度步骤判成「无 6051.* 行」直接跳过，
+          凭证带着错维度（FDETAILID=106284）入账，且不报错。
+        """
+        has_amt = False
+        for e in entries or []:
+            amt = (str(e.get("FDEBIT") or "").strip() or str(e.get("FCREDIT") or "").strip())
+            if not amt:
+                continue
+            has_amt = True
+            if not str(e.get("FACCOUNTID") or "").strip():
+                return True
+        return not has_amt
+
+    def read_voucher_entries_stable(self, tries=6, wait_ms=500):
+        """反复读分录，取「科目列最完整」的一次（防重渲染中间态）。
+
+        收口条件：有金额的行全部带科目 → 立即返回；否则最多试 tries 次，返回最优结果。
+        """
+        best, best_score = [], -1
+        for n in range(1, tries + 1):
+            rows = self.read_voucher_entries()
+            score = sum(1 for r in rows if str(r.get("FACCOUNTID") or "").strip())
+            if score > best_score:
+                best, best_score = rows, score
+            if rows and not self._accounts_incomplete(rows):
+                if n > 1:
+                    self.log.info(f"  分录读取在第 {n} 次收敛（科目 {score} 行）")
+                return rows
+            self.page.wait_for_timeout(wait_ms)
+        self.log.warn(f"  分录科目列读取不完整（连试 {tries} 次，最好 {best_score} 行带科目）")
+        return best
+
     def _digest_cell(self, idx):
         """拿第 idx 行摘要格的坐标与可编辑性"""
         js = self._INVISIBLE + """(i) => {
@@ -4091,9 +4129,17 @@ class KingdeeUI:
             log.warn("  KD_SKIP_DETAIL=1，跳过核算维度修正（仅在确认要手工补时使用）")
             return []
         if entries is None:
-            entries = self.read_voucher_entries()
+            entries = self.read_voucher_entries_stable()
+        elif self._accounts_incomplete(entries):
+            # ★ 2026-12-01：改完摘要后立即重读，科目列常只回前几行 → 会漏判 6051.*
+            log.warn("  传入的分录科目列不完整（界面重渲染中间态），改读稳定版…")
+            entries = self.read_voucher_entries_stable()
         if not entries:
             raise RuntimeError("读不到凭证分录")
+        if self._accounts_incomplete(entries):
+            raise RuntimeError(
+                "分录科目列读不完整（有金额的行缺科目）—— 无法判断是否存在 6051.* 行，"
+                "已停止、凭证未保存。请稍后重试或人工在「凭证 - 修改」页确认核算维度。")
         log.info(f"  分录科目序列：{[(e.get('FACCOUNTID') or '') for e in entries]}")
         targets = [i for i, e in enumerate(entries)
                    if (e.get("FACCOUNTID") or "").strip().startswith("6051")]

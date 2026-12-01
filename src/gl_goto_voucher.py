@@ -133,7 +133,19 @@ def locate_row(pg, ui, log, zi, no, rows=220, expect=None):
     """
     d = pg.evaluate(GRID, rows)
     if d.get("err") or d["rowCount"] == 0 or not d["heads"]:
-        log.info("列表空 → 点「过滤」应用默认方案")
+        # ★ 2026-12-01 实测坑：刚执行完「日期」过滤，网格还没来得及回数，就判「列表空」
+        #   并回退「默认方案」——而默认方案 = 上一期，会**把刚设的 FDATE 过滤冲掉**。
+        #   后果：本期凭证永远找不到，还容易在同号凭证上命中上一期的另一张（转162 费用凭证）。
+        #   ⇒ 先轮询等网格回数（最多 12s），仍空才回退默认方案。
+        for _ in range(12):
+            pg.wait_for_timeout(1000)
+            d2 = pg.evaluate(GRID, rows)
+            if not d2.get("err") and d2.get("rowCount") and d2.get("heads"):
+                log.info("  网格回数（等待后）——沿用当前过滤条件")
+                d = d2
+                break
+    if d.get("err") or d["rowCount"] == 0 or not d["heads"]:
+        log.info("列表仍空 → 点「过滤」应用默认方案")
         try:
             ui.click_menu("过滤", timeout_ms=3000)
             pg.wait_for_timeout(2200)
@@ -197,7 +209,21 @@ def open_voucher(pg, ui, log, zi, no, rows=220, expect=None, date_range=None):
         if not activate_tab_by_text(pg, "凭证查询", log):
             return False
 
-    if date_range:
+    # ★★ 2026-12-01 实测定案：「凭证查询」是**分录级**列表，按日期升序从 2020 年排起，
+    #   total 被截在 1500 行（8 页）——2026 年的凭证根本不在前 1500 行里，翻页永远找不到。
+    #   而 FDATE 日期过滤在这里写 "2026-11-30" 会返回**空列表**（格式/类型不匹配，静默），
+    #   回退「默认方案」又把过滤冲掉 → 反而命中同号的上一期另一张凭证（转162 费用凭证）。
+    #   ⇒ 可靠做法：先按**摘要 FEXPLANATION 包含**（textfield，可写）把列表缩到几行，
+    #     再按 凭证字+号 精确定位。expect 本身就要求摘要含客户名，正好复用。
+    if expect:
+        log.info(f"先按摘要过滤：FEXPLANATION 包含 {expect!r}（避开 1500 行截断与同号干扰）")
+        try:
+            n = ui.set_bill_no_filter([expect], field="FEXPLANATION")
+            log.info(f"  摘要过滤后 {n} 行")
+        except Exception as e:  # noqa: BLE001
+            log.warn(f"  摘要过滤失败（{type(e).__name__}: {str(e)[:90]}），退回原路径")
+        pg.wait_for_timeout(1500)
+    elif date_range:
         log.info(f"先设日期过滤：FDATE {date_range[0]} ~ {date_range[1]}")
         ui.set_date_filter(date_range[0], date_range[1], field="FDATE")
         pg.wait_for_timeout(3000)

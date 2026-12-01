@@ -138,8 +138,10 @@ def main():
         #   不是填编码。改不动会抛错（不保存凭证），不会静默放过。
         if not args.skip_detail:
             log.info("---- 核算维度（其他业务收入 6051.*）----")
-            ui.fix_other_income_detail(target=args.detail or None, log=log,
-                                       entries=ui.read_voucher_entries())
+            # ★ 2026-12-01：必须用**改摘要前**读到的 entries。改完摘要再重读，科目列
+            #   常只回前几行（重渲染中间态）→ 漏判 6051.* → 错维度静默入账。
+            #   fix_other_income_detail 内部还有稳定性兜底：科目列不完整会改读/抛错。
+            ui.fix_other_income_detail(target=args.detail or None, log=log, entries=entries)
 
         shot(pg, SHOT_DIR, f"digest_{args.ar_no}", log)
 

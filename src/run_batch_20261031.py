@@ -63,7 +63,11 @@ def sn2date(s):
 def load_items(xl=XL):
     import openpyxl
     wb = openpyxl.load_workbook(xl, data_only=True)
-    ws = wb["Sheet1"]
+    # ★ 工作表名不一定是 "Sheet1"：用户从别的表复制出来常叫 "Sheet1 (3)" 之类。
+    #   固定取 Sheet1 会直接 KeyError（2026-11-30 实测），改为缺省取第一个工作表。
+    ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.worksheets[0]
+    if ws.title != "Sheet1":
+        print(f"!! 工作表名是 {ws.title!r}（不是 Sheet1），按第一个工作表读取")
     items = []
     for r in ws.iter_rows(min_row=2, values_only=True):
         if not r or not r[3]:
@@ -300,12 +304,17 @@ def main():
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--precheck", action="store_true")
     ap.add_argument("--only", default="")
+    ap.add_argument("--include", default="",
+                    help="强制包含 SKIP 名单里的客户（逗号分隔）。用于「退货已单独处理完、"
+                         "本期出库单合计与开票额对得上」的情况")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--xl", default="", help="开票数据 xlsx 路径（默认读桌面写死的下推.xlsx；从对话框上传的文件用这个指向）")
     a = ap.parse_args()
 
     xl_path = a.xl or XL
-    items = [it for it in load_items(xl_path) if it["customer"] not in SKIP]
+    inc = {x.strip() for x in (a.include or "").split(",") if x.strip()}
+    items = [it for it in load_items(xl_path)
+             if it["customer"] not in SKIP or it["customer"] in inc]
     if a.only:
         items = [x for x in items if x["customer"] == a.only]
         if not items:
@@ -315,7 +324,9 @@ def main():
 
     print("=" * 110)
     print(f"2026-10-31 批次（{len(items)} 家，业务日期 = {items[0]['date'] if items else '-'}）")
-    print(f"跳过：{', '.join(SKIP)}")
+    print(f"跳过：{', '.join(k for k in SKIP if k not in inc) or '无'}")
+    if inc:
+        print(f"强制包含（原在 SKIP）：{', '.join(sorted(inc))}")
     print("=" * 110)
 
     pr = probe(items)
@@ -360,9 +371,23 @@ def main():
             prev = json.loads(RESULT.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             prev = []
-    done = {r["customer"] for r in prev if r.get("ok")}
-    pend = [it for it in todo if it["customer"] not in done]
-    print(f"\n已完成/跳过 {len(todo) - len(pend)} 家，待推 {len(pend)} 家")
+    # ★★ 2026-11-30 修：续跑去重键必须是「客户 + 出库单集合」，不能只看客户名。
+    #   只按客户名会让**上月推过、本月有新单**的客户被静默跳过（实测：上海民隆/南宁帝辉/
+    #   安庆三环康泰/台州恩特 四家本月金额与上月完全不同，却被当成"已完成"）。
+    def _key(cust, bills):
+        return (str(cust), tuple(sorted(str(b).strip() for b in (bills or []) if str(b).strip())))
+
+    done = {_key(r.get("customer"), r.get("bills")) for r in prev if r.get("ok")}
+    pend, skipped = [], []
+    for it in todo:
+        _bills = [x["bill"] for x in pr[it["customer"]]["un"]]
+        if _key(it["customer"], _bills) in done:
+            skipped.append((it, _bills))
+        else:
+            pend.append(it)
+    print(f"\n已完成/跳过 {len(skipped)} 家（客户+出库单集合都与历史一致），待推 {len(pend)} 家")
+    for it, _b in skipped:
+        print(f"   · 跳过 {it['customer']}（{len(_b)} 张单，{it['all']:,.2f}，历史已推）")
 
     results = list(prev)
     fails = 0
