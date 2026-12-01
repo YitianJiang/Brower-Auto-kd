@@ -87,13 +87,13 @@ def load_items(xl=XL):
 
 def probe(items):
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     from kdquery import KdQuery, KdQueryError, num
     cfg = load_config()
     out = {}
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-        kq = KdQuery(br.contexts[0].pages[0])
+        kq = KdQuery(pick_page(br))
         try:
             kq.rows("AR_receivable", "FBillNo", "FBillNo = 'AR105-202609-0105'")
         except KdQueryError as e:
@@ -126,8 +126,12 @@ def probe(items):
 
 def pre_clean():
     try:
+        # ★ 2026-12-01：`text=True` 默认按 GBK 解码子进程输出，而子进程被上层
+        #   设了 PYTHONIOENCODING=utf-8 ⇒ 读线程抛 UnicodeDecodeError、stdout 丢掉，
+        #   日志只看到「（无输出 rc=0）」，误导排查。这里显式 utf-8 + errors=replace。
         r = subprocess.run([PY, str(SRC / "clean_tabs.py"), "--go", "--keep-name", "销售出库单列表"],
-                           cwd=str(ROOT), capture_output=True, text=True, timeout=240)
+                           cwd=str(ROOT), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=240)
         lines = [x for x in (r.stdout or "").strip().splitlines() if x.strip()]
         return " | ".join(lines[-2:]) if lines else f"（无输出 rc={r.returncode}）"
     except Exception as e:  # noqa: BLE001
@@ -163,12 +167,12 @@ HOME_JS = """() => {
 def _quota():
     """读金蝶真实页签配额 items().length。断连/异常返回 -1。"""
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     cfg = load_config()
     try:
         with sync_playwright() as p:
             br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-            pg = br.contexts[0].pages[0]
+            pg = pick_page(br)
             n = pg.evaluate(QUOTA_JS)
             br.close()
         return n
@@ -180,12 +184,12 @@ def _quota():
 def _go_home():
     """点 logo 回主页（SPA 内部导航，非 reload，不登出）。返回回主页后配额数。"""
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     cfg = load_config()
     try:
         with sync_playwright() as p:
             br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-            pg = br.contexts[0].pages[0]
+            pg = pick_page(br)
             before = pg.evaluate(QUOTA_JS)
             pos = pg.evaluate(HOME_JS)
             if not pos:
@@ -213,12 +217,12 @@ def deep_clean(rounds=3):
     策略：超线时直接 ctl.remove() 摘掉除「销售出库单列表」锚点外的所有 tab（含孤儿/幽灵）。
     返回 (最终配额, 是否达标)。"""
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     from steps import KingdeeUI
     cfg = load_config()
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-        pg = br.contexts[0].pages[0]
+        pg = pick_page(br)
         ui = KingdeeUI(pg, cfg, None, None)
 
         # 直接对主标签栏 ctl 摘除所有非锚点标签（含幽灵 li）
@@ -264,13 +268,13 @@ def deep_clean(rounds=3):
 
 def find_ar(bills):
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     from kdquery import KdQuery
     cfg = load_config()
     got = []
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-        kq = KdQuery(br.contexts[0].pages[0])
+        kq = KdQuery(pick_page(br))
         for b in bills:
             got += [x for x in kq.ar_by_source_bill(b) if x]
         br.close()
@@ -283,13 +287,13 @@ def selftest_force_remove():
     返回 True = 通过；False = 选择器可能已失效，务必先修再跑正式批。
     """
     from playwright.sync_api import sync_playwright
-    from common import load_config
+    from common import load_config, pick_page
     from selftest_force_remove import run_selftest
     cfg = load_config()
     try:
         with sync_playwright() as p:
             br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-            pg = br.contexts[0].pages[0]
+            pg = pick_page(br)
             ok, detail = run_selftest(pg)
             br.close()
         print(detail, flush=True)

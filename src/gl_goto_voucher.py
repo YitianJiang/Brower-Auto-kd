@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from playwright.sync_api import sync_playwright          # noqa: E402
-from common import load_config, Logger, abs_path          # noqa: E402
+from common import load_config, Logger, abs_path, pick_page  # noqa: E402
 from steps import KingdeeUI                               # noqa: E402
 from kd_tab_sel import MAIN_TAB_SELECTOR                 # noqa: E402
 
@@ -292,7 +292,7 @@ def main():
     try:
         with sync_playwright() as p:
             br = p.chromium.connect_over_cdp(cfg["browser"]["cdp_url"])
-            pg = br.contexts[0].pages[0]
+            pg = pick_page(br)
             ui = KingdeeUI(pg, cfg, log, None)
             if a.dbl:
                 ok = open_voucher(pg, ui, log, a.zi, a.no, rows=a.rows)

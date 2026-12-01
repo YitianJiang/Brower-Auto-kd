@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from playwright.sync_api import sync_playwright
-from common import load_config, abs_path, Logger
+from common import load_config, abs_path, Logger, pick_page
 from kdquery import KdQuery
 CFG = load_config(); log = Logger(abs_path("logs", CFG), name="find_ar")
 with sync_playwright() as p:
     br = p.chromium.connect_over_cdp(CFG["browser"]["cdp_url"])
-    pg = br.contexts[0].pages[0]
+    pg = pick_page(br)
     kq = KdQuery(pg)
     rs = kq.rows("AR_receivable",
                  "FBillNo,FDate,FCreateDate,FDocumentStatus,FAllAmountFor,FCustomerId.FName",

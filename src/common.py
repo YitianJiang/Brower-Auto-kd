@@ -30,6 +30,52 @@ def abs_path(cfg_key, cfg):
     return ROOT / cfg["paths"][cfg_key]
 
 
+# ====================== 选页（SF-85，2026-12-01） ======================
+KD_URL_HINTS = ("ik3cloud.com", "k3cloud")
+
+
+def pick_page(br):
+    """★ 不要再用 pages[0] 当金蝶页。
+
+    2026-12-01 实测：Chrome 自带「AI 模式」工具栏页
+    （chrome://contextual-tasks/toolbar.html 与 ghost_loader.html）会插在
+    上下文 pages 的**索引 0**，于是 pages[0] 是那个空壳页 → KdQuery 注入脚本
+    永远无返回 → 预检直接报「会话不可用：查询无返回：None」，而浏览器其实
+    登录得好好的。按 URL 挑金蝶页：优先主控制台（BOS_HtmlConsole/MainPageId），
+    否则任意金蝶页，再不行才退化到 pages[0]。
+    """
+    cands = []
+    try:
+        ctxs = br.contexts
+    except Exception:
+        ctxs = []
+    for ctx in ctxs:
+        try:
+            pgs = ctx.pages
+        except Exception:
+            continue
+        for pg in pgs:
+            try:
+                u = pg.url or ""
+            except Exception:
+                continue
+            if any(h in u for h in KD_URL_HINTS):
+                cands.append(pg)
+    for pg in cands:
+        u = pg.url or ""
+        if "BOS_HtmlConsole" in u or "MainPageId" in u:
+            return pg
+    if cands:
+        return cands[0]
+    for ctx in ctxs:
+        try:
+            if ctx.pages:
+                return ctx.pages[0]
+        except Exception:
+            continue
+    raise RuntimeError("CDP 连接里没有任何可用 page（Chrome 是否还在？）")
+
+
 # ============================ 日志 ============================
 class Logger:
     def __init__(self, log_dir: Path, name=None):

@@ -1935,3 +1935,54 @@ AR105-202609-0115 明细 7 行：含税 477,853.12 / 折扣 300.00 / 不含税 4
 - 稳定为 0 才可判「本期无待推」；两次读数不一致一律以重跑结果为准（金额对拍通过才推）。
 
 
+### SF-85 ★★★ `pages[0]` 不再是金蝶页（Chrome「AI 模式」工具栏抢了索引 0）→ 预检假报「会话不可用」
+
+- 2026-12-01 18:40 实测：预检直接报 `!! 会话不可用：查询无返回：None`，`rc=2`，
+  但浏览器登录得好好的。CDP 里 context0 有 3 个 page：
+  ```
+  [0] AI 模式 | chrome://contextual-tasks/toolbar.html
+  [1] 金蝶云星空 | https://<域名>.ik3cloud.com/k3cloud/html5/dform.aspx?...MainPageId...
+  [2] AI 模式 | chrome://contextual-tasks/ghost_loader.html
+  ```
+  ⇒ `br.contexts[0].pages[0]` 拿到的是**空壳页**，`KdQuery` 的 fetch 注入进去永远无返回，
+  `eval_all_frames` 全 frame 抛错 → 返回 None → 报「查询无返回」。
+- 同类风险：`pages[0]` 还可能是新标签页、扩展页、上一个业务页（SF-56 的孤儿后台页）。
+- **修法（已落地）**：`src/common.py` 新增 `pick_page(br)` —— 遍历所有 context 的 pages，
+  按 URL 命中 `ik3cloud.com` / `k3cloud` 挑；优先 `BOS_HtmlConsole` / `MainPageId`（主控制台），
+  否则任意金蝶页，再退化 `pages[0]`。**任何脚本接管浏览器都必须 `pick_page(br)`，禁止 `pages[0]`。**
+- 已替换：`run_batch_20261031.py`（probe/_quota/_go_home/deep_clean/find_ar/selftest）、
+  `push_chain.py`、`write_digest*.py`、`clean_tabs.py`、`gl_goto_voucher.py`、`act_invoice.py`、`find_ar.py`。
+- 分辨技巧：报「会话不可用 / 无返回 None」而登录明显正常时，**先打印每个 page 的 url 与 title**，
+  不要急着重登（重登也修不了）。
+
+
+### SF-86 ★ 主页 0 标签时护栏自检假失败 → `--precheck` 卡住整批
+
+- 2026-12-01 实测：`--precheck` 报「没有标签，无法冒烟」→ `⚠️ 自检未通过：主标签栏选择器可能已失效`，
+  `rc=3`。其实刚清完场/刚登录时主标签栏就是 0 个标签，**选择器没坏**。
+- 修法：`selftest_force_remove.run_selftest()` 在 `tabs()` 为空时改用**反面用例**判定：
+  `strip` 可达 + `hasCtl` + `hasRemove` + 不存在的 id `foundEl=False` ⇒ 放行，
+  日志写「没有标签（主页 0 标签），改用反面用例 … → 选择器有效，放行」。
+
+
+### SF-87 ★ 子进程 `text=True` 按 GBK 解码 UTF-8 输出 → 标签解码异常、日志变「（无输出 rc=0）」
+
+- 2026-12-01 实测：批处理 `pre_clean()` 里 `subprocess.run(..., capture_output=True, text=True)`，
+  而子进程继承了 `PYTHONIOENCODING=utf-8` ⇒ 读线程抛
+  `UnicodeDecodeError: 'gbk' codec can't decode byte 0xaa`，`r.stdout` 为空，
+  日志只剩「[⓪ 清场] （无输出 rc=0）」，看着像清场没执行（实际执行了）。
+- 修法：显式 `encoding="utf-8", errors="replace"`。**任何 `capture_output=True` 都要带这两个参数。**
+
+
+### SF-88 ★★ 后台跑批被 2 分钟掐断（工具 shell 默认超时）→ 改成逐家 `--only` 前台跑
+
+- 2026-12-01 实测：9 家整批用 `run_in_background` 启动，**跑到第 1 家 18:49:12 戛然而止**，
+  日志没有 `[EXIT]` 行、进程树整棵消失（TaskOutput 显示 `Duration: 2m 2s`，`status: failed`）。
+  这不是金蝶的问题，是**执行工具的默认 120s 超时**把父进程连同子进程一起掐了。
+- 前台跑只要**显式给 `timeout`（毫秒，最大 600000）就能活过 2 分钟**（150s 探针实测 `DONE`）。
+- 结论：单家长度 ~3-4 分钟 ⇒ **一次前台跑一家**，`--only <客户>`；断点续跑用
+  `push_chain.py --ar-no <已生成AR> --step voucher`，**绝不整批重跑**（会推重）。
+- 被掐断的那家状态一定要先只读核实（`AR_receivable` / `IV_SALESIC` / `GL_VOUCHER`），
+  再决定从哪一段续。
+
+

@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
-from common import load_config, abs_path, Logger, shot, Guard  # noqa: E402
+from common import load_config, abs_path, Logger, shot, Guard, pick_page  # noqa: E402
 from steps import KingdeeUI  # noqa: E402
 from kdquery import KdQuery  # noqa: E402
 from digest_rule import classify_rows, build_digest, fmt_qty  # noqa: E402
@@ -81,7 +81,7 @@ def main():
 
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(CFG["browser"]["cdp_url"])
-        pg = br.contexts[0].pages[0]
+        pg = pick_page(br)
         kq = KdQuery(pg)
 
         text, _ = compute_digest(kq, args.ar_no, args.company)

@@ -58,7 +58,20 @@ def run_selftest(pg):
     """
     tabs = KingdeeUI(pg, CFG, None, None).tabs()
     if not tabs:
-        return False, "没有标签，无法冒烟"
+        # ★ 2026-12-01 修：刚清完场 / 刚登录时主标签栏 0 个标签，原来直接
+        #   return False → --precheck 假报警「选择器可能已失效」，白卡住整批。
+        #   0 标签时改用**反面用例**判定：strip / widget 可达（hasCtl+hasRemove）、
+        #   不存在的 id 必须 foundEl=False。这已足够证明选择器与 widget 键名没写错。
+        js = CHECK_JS.replace("__TAB_ID__", json.dumps("li___NOT_EXIST___"))
+        try:
+            r = pg.evaluate(js)
+        except Exception as e:  # noqa: BLE001
+            return False, f"没有标签；反面用例 JS 求值失败: {type(e).__name__}: {str(e)[:140]}"
+        good = bool(r.get("hasCtl")) and bool(r.get("hasRemove")) and r.get("foundEl") is False
+        return good, (f"没有标签（主页 0 标签），改用反面用例：strip={r.get('strip')} "
+                      f"hasCtl={r.get('hasCtl')} hasRemove={r.get('hasRemove')} "
+                      f"foundEl={r.get('foundEl')}（应 False）"
+                      f" → {'选择器有效，放行' if good else '选择器可疑，别跑'}")
     ok = True
     detail = []
     for t in tabs:

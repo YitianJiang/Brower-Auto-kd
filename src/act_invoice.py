@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
-from common import load_config, Logger, Guard, GuardError, shot, abs_path  # noqa: E402
+from common import load_config, Logger, Guard, GuardError, shot, abs_path, pick_page  # noqa: E402
 from steps import KingdeeUI, eval_all_frames  # noqa: E402
 from kdnet import KdNet, verdict  # noqa: E402
 
@@ -35,10 +35,7 @@ DEFAULT_CHECKER = "姚玉平"
 
 def connect(p, log):
     br = p.chromium.connect_over_cdp(CFG["browser"]["cdp_url"])
-    pages = br.contexts[0].pages
-    if not pages:
-        raise RuntimeError("没有可连接的标签页")
-    pg = pages[0]
+    pg = pick_page(br)
     log.info(f"接管页面：{pg.title()}")
     return br, pg
 

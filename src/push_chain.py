@@ -75,7 +75,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
-from common import load_config, abs_path, Logger, Guard, GuardError, shot  # noqa: E402
+from common import load_config, abs_path, Logger, Guard, GuardError, shot, pick_page  # noqa: E402
 from steps import KingdeeUI  # noqa: E402
 from discount import to_d  # noqa: E402
 
@@ -1223,10 +1223,11 @@ def main():
     with sync_playwright() as p:
         log.info(f"连接调试浏览器 {CFG['browser']['cdp_url']}")
         browser = p.chromium.connect_over_cdp(CFG["browser"]["cdp_url"])
-        pages = [pg for c in browser.contexts for pg in c.pages]
-        if not pages:
+        # ★ SF-85：pages[0] 可能是 Chrome「AI 模式」工具栏空壳页，必须按 URL 挑金蝶页
+        try:
+            page = pick_page(browser)
+        except RuntimeError:
             raise SystemExit("调试浏览器里没有页面，请先跑「启动调试浏览器.bat」并登录金蝶")
-        page = pages[0]
         ui = KingdeeUI(page, CFG, log, guard)
         log.info(f"接管页面：{page.title()[:40]!r}")
         _tick("接管浏览器")
