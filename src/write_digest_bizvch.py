@@ -50,6 +50,8 @@ def main():
     ap.add_argument("--company", required=True)
     ap.add_argument("--go", action="store_true", help="写完保存凭证")
     ap.add_argument("--dry", action="store_true", help="只过滤 + dump 列表，不打开凭证")
+    ap.add_argument("--skip-detail", action="store_true",
+                    help="跳过 6051.* 核算维度修正（用户口径：维度人工改）")
     args = ap.parse_args()
 
     rc = 0
@@ -120,8 +122,11 @@ def main():
             shot(pg, SHOT_DIR, f"bizvch_digest_{args.inv}", log)
 
             # 其他业务收入(6051.*)行核算维度：改不动直接抛错，不保存
-            log.info("---- 核算维度（其他业务收入 6051.*）----")
-            ui.fix_other_income_detail(log=log, entries=ui.read_voucher_entries())
+            # ★ 2026-12-01：用**改摘要前**的 entries（SF-80：改完摘要重读常只剩前几行，
+            #   86051.* 漏判 → 错维度静默入账）；--skip-detail 时整段跳过。
+            if not args.skip_detail:
+                log.info("---- 核算维度（其他业务收入 6051.*）----")
+                ui.fix_other_income_detail(log=log, entries=entries)
 
             if args.go and ok:
                 ui.save_voucher()

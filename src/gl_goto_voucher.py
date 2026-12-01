@@ -32,13 +32,16 @@ from common import load_config, Logger, abs_path          # noqa: E402
 from steps import KingdeeUI                               # noqa: E402
 from kd_tab_sel import MAIN_TAB_SELECTOR                 # noqa: E402
 
-TAB_JS = """(want) => {
+TAB_JS = """(arg) => {
+  const want = (typeof arg === 'string') ? arg : arg.want;
+  const bad  = (typeof arg === 'string') ? null : (arg.exclude || null);
   const vis = e => !!(e && e.getClientRects && e.getClientRects().length);
   // ★ 主标签栏选择器走单一真相源（SF-51）
   const strip = document.querySelector('__MAIN_TAB__')
              || Array.from(document.querySelectorAll('ul.k-tabstrip-items')).filter(vis)[0];
   if (!strip) return null;
-  const items = Array.from(strip.querySelectorAll('.k-item.contentHeadEL'));
+  const items = Array.from(strip.querySelectorAll('.k-item.contentHeadEL'))
+    .filter(e => !bad || !(e.innerText || '').includes(bad));
   const t = items.find(e => (e.innerText||'').trim() === want)
          || items.find(e => (e.innerText||'').includes(want));
   if (!t) return null;
@@ -111,9 +114,14 @@ PAGE_JS = """(n) => {
 }"""
 
 
-def activate_tab_by_text(pg, want, log=None):
-    """用真实鼠标点 tabstrip 里的标签本体（比 activate_tab 可靠）。"""
-    r = pg.evaluate(TAB_JS, want)
+def activate_tab_by_text(pg, want, log=None, exclude=None):
+    """用真实鼠标点 tabstrip 里的标签本体（比 activate_tab 可靠）。
+
+    exclude: 标签名含该串的一律跳过。★ 2026-12-01 实测：「凭证查询」是「业务凭证查询」
+        的子串 → 原来的 includes 兜底会点中「业务凭证查询」，然后在**错误的列表**上设
+        FEXPLANATION 过滤（该列表没这个字段）→ 0 行 → 误判「找不到凭证」。
+    """
+    r = pg.evaluate(TAB_JS, {"want": want, "exclude": exclude})
     if not r:
         if log:
             log.warn(f"找不到标签 {want!r}")
@@ -202,11 +210,11 @@ def open_voucher(pg, ui, log, zi, no, rows=220, expect=None, date_range=None):
         log.info(f"关掉残留对话框：{gone}")
     pg.wait_for_timeout(1000)
 
-    if not activate_tab_by_text(pg, "凭证查询", log):
+    if not activate_tab_by_text(pg, "凭证查询", log, exclude="业务凭证查询"):
         log.info("「凭证查询」标签不在 → 用搜索打开")
         ui.open_menu_by_search("凭证查询", path="财务会计>总账>凭证管理")
         pg.wait_for_timeout(3000)
-        if not activate_tab_by_text(pg, "凭证查询", log):
+        if not activate_tab_by_text(pg, "凭证查询", log, exclude="业务凭证查询"):
             return False
 
     # ★★ 2026-12-01 实测定案：「凭证查询」是**分录级**列表，按日期升序从 2020 年排起，

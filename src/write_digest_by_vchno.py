@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--date-range", default="", help="账务日期过滤区间 start,end（如 2026-10-01,2026-10-31）。"
                     "★ 凭证查询默认过滤上一期，跨期凭证必传，否则翻遍列表也找不到")
     ap.add_argument("--go", action="store_true")
+    ap.add_argument("--skip-detail", action="store_true",
+                    help="跳过 6051.* 核算维度修正（用户口径：维度人工改）")
     args = ap.parse_args()
 
     date_range = tuple(x.strip() for x in args.date_range.split(",")) \
@@ -93,8 +95,10 @@ def main():
             shot(pg, SHOT_DIR, f"vchno_digest_{args.zi}{args.no}", log)
 
             # 其他业务收入(6051.*)行核算维度：改不动直接抛错，不保存
-            log.info("---- 核算维度（其他业务收入 6051.*）----")
-            ui.fix_other_income_detail(log=log, entries=ui.read_voucher_entries())
+            # ★ 2026-12-01：用**改摘要前**的 entries（SF-80）；--skip-detail 时整段跳过。
+            if not args.skip_detail:
+                log.info("---- 核算维度（其他业务收入 6051.*）----")
+                ui.fix_other_income_detail(log=log, entries=entries)
 
             if args.go and ok:
                 ui.save_voucher()

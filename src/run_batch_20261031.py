@@ -309,6 +309,8 @@ def main():
                          "本期出库单合计与开票额对得上」的情况")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--xl", default="", help="开票数据 xlsx 路径（默认读桌面写死的下推.xlsx；从对话框上传的文件用这个指向）")
+    ap.add_argument("--skip-detail", action="store_true",
+                    help="写摘要时跳过 6051.* 核算维度修正（用户口径：维度人工改）")
     a = ap.parse_args()
 
     xl_path = a.xl or XL
@@ -425,9 +427,11 @@ def main():
                 if ars:
                     ar_no = ars[-1]
                     rec["ar_used"] = ar_no
-                    wd = subprocess.run([PY, str(SRC / "write_digest.py"),
-                                         "--ar-no", ar_no, "--company", c, "--go"],
-                                        cwd=str(ROOT)).returncode
+                    wd_cmd = [PY, str(SRC / "write_digest.py"),
+                              "--ar-no", ar_no, "--company", c, "--go"]
+                    if a.skip_detail:
+                        wd_cmd.append("--skip-detail")
+                    wd = subprocess.run(wd_cmd, cwd=str(ROOT)).returncode
                     rec["digest_ok"] = (wd == 0)
                     if wd != 0:
                         print(f"!! {c} 摘要写失败（rc={wd}）", flush=True)

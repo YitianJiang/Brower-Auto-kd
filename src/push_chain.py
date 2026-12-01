@@ -128,6 +128,9 @@ def parse_args():
                          "一条命令跑完整链（内部调 write_digest.py，失败会明确告知别重跑）")
     ap.add_argument("--digest-company", default="",
                     help="摘要开头的单位全称（默认取 --customer，再退化为从应收单反查）")
+    ap.add_argument("--skip-detail", action="store_true",
+                    help="★ 只写摘要、不动其他业务收入(6051.*)核算维度（维度留人工改）。"
+                         "仅与 --with-digest 配合有效，会透传给 write_digest.py")
     ap.add_argument("--dry-run", action="store_true", help="只读不写")
     ap.add_argument("--no-clean-tabs", action="store_true", help="结束后不清标签")
     return ap.parse_args()
@@ -1148,10 +1151,12 @@ def _resolve_company(ui, ar_no, fallback=""):
     return ""
 
 
-def _run_digest(ui, ar_no, company):
+def _run_digest(ui, ar_no, company, skip_detail=False):
     """调 write_digest.py 写摘要 + 改其他业务收入核算维度（子进程，与批量脚本同一条路）。"""
     wd = Path(__file__).resolve().parent / "write_digest.py"
     cmd = [sys.executable, str(wd), "--ar-no", ar_no, "--company", company, "--go"]
+    if skip_detail:
+        cmd.append("--skip-detail")
     log.info(f"[摘要] {' '.join(cmd)}")
     rc = subprocess.run(cmd, cwd=str(wd.parent.parent)).returncode
     if rc != 0:
@@ -1160,7 +1165,10 @@ def _run_digest(ui, ar_no, company):
             f"摘要/核算维度写入失败（rc={rc}）。凭证已生成，**不要重跑本命令**；"
             f"修好后单独补：python src/write_digest.py --ar-no {ar_no} "
             f"--company {company} --go")
-    log.ok("[摘要] 摘要 + 其他业务收入(6051.*)核算维度 已写入并保存凭证")
+    if skip_detail:
+        log.ok("[摘要] 摘要已写入并保存凭证（--skip-detail：6051.* 核算维度未动，留人工改）")
+    else:
+        log.ok("[摘要] 摘要 + 其他业务收入(6051.*)核算维度 已写入并保存凭证")
 
 
 def run_invoice_stage(ui, args, ar_no, guard):
@@ -1185,7 +1193,7 @@ def run_invoice_stage(ui, args, ar_no, guard):
                                    getattr(args, "digest_company", "") or args.customer)
         if not company:
             raise RuntimeError("--with-digest 缺客户全称：请加 --customer 或 --digest-company")
-        _run_digest(ui, ar_no, company)
+        _run_digest(ui, ar_no, company, skip_detail=getattr(args, "skip_detail", False))
     return inv_no
 
 
