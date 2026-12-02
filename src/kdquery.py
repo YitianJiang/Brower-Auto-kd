@@ -126,8 +126,12 @@ class KdQuery:
         return self.rows("IV_SALESIC", IV_ENTRY_FIELDS, f"FBillNo = '{bill_no}'")
 
     def iv_source_ar(self, bill_no):
-        """查专票的**来源应收单号**（FSrcBillNo）。"""
-        return self.rows("IV_SALESIC", IV_LINK_FIELDS, f"FBillNo = '{bill_no}'")
+        """按**来源应收单号**（`FSrcBillNo`）反查专票。
+
+        ⚠️ 2026-12-02 修正：原实现把传入的**应收单号**当成 `FBillNo`（专票号）过滤，
+        必然返回 0 行（表现为"专票没查到"，实际票已生成）。正确字段是 `FSrcBillNo`。
+        """
+        return self.rows("IV_SALESIC", IV_LINK_FIELDS, f"FSrcBillNo = '{bill_no}'")
 
     def voucher_by_digest(self, digest_text, since="2026-09-01 00:00:00", top=200):
         """★ 按**摘要原文**定位总账凭证分录。

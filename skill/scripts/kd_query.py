@@ -16,11 +16,13 @@
     kq.ar_head("AR105-202609-0005")        # 应收单头
     kq.ar_entries("AR105-202609-0005")     # 明细
     kq.ar_children("AR105-202609-0005")    # `-00000N` 子单（期望空）
-    kq.iv_source_ar("SVINV00033668")       # 专票来源应收单号
+    kq.iv_source_ar("AR105-202609-0005")   # 按来源应收单号反查专票（FSrcBillNo = 单号）
 
 ⚠️ 规则：
   1. 要查明细就**只放明细字段** —— 头字段+明细字段混放会被去重成"单据头条数"（46 行只回 1 行）。
-  2. `FSrcBillNo` 存的是来源单的 **FID（数字）**，不是单号 → 用单号筛会报类型转换错或 0 行。
+  2. `IV_SALESIC.FSrcBillNo` 存的是**来源单号字符串**（如 `AR105-202611-0091`），可直接等值筛
+     （2026-12-02 实测：`FSrcBillNo = 'AR105-...'` 正常返回，字段回读也是单号）。
+     ⚠️ 别把它当 `FBillNo`（专票号）用 —— 那样任何反查都返回 0 行，会误判成"票没生成"。
   3. 日期过滤串必须是 `'YYYY-MM-DD HH:MM:SS'`，带 `T` 会报转换错。
   4. 返回是**明文 JSON**（浏览器已解 gzip），不需要 kd_decode。
 """
@@ -153,8 +155,12 @@ class KdQuery:
         return self.rows("IV_SALESIC", IV_ENTRY_FIELDS, f"FBillNo = '{bill_no}'")
 
     def iv_source_ar(self, bill_no):
-        """专票的来源应收单号。⚠️ FSrcBillNo 存的是 FID 数字，不是单号。"""
-        return self.rows("IV_SALESIC", IV_LINK_FIELDS, f"FBillNo = '{bill_no}'")
+        """按**来源应收单号**（`FSrcBillNo`）反查专票，返回票头行。
+
+        ⚠️ 2026-12-02 修正：原实现拿传入的**应收单号**去等值 `FBillNo`（专票号），
+        必然 0 行 → 反证环节会误判"专票没生成"。正确字段是 `FSrcBillNo`。
+        """
+        return self.rows("IV_SALESIC", IV_LINK_FIELDS, f"FSrcBillNo = '{bill_no}'")
 
     def voucher_by_digest(self, digest_text, since="2026-09-01 00:00:00", top=200):
         """★ 按**摘要原文**定位凭证分录（SF-30 的标准解法）。
