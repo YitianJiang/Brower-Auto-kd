@@ -30,6 +30,7 @@ import json
 import sys
 
 from kd_core import VIS_JS, eval_all_frames, tabs, active_tab, activate_tab
+from kd_query import pick_page  # noqa: E402
 
 # 已知的"别人留下的批处理结果窗"标题（只关这些，避免误点业务对话框）
 STRAY_TITLES = ("处理结果",)
@@ -275,7 +276,7 @@ def main():
     say = lambda m: print(m, flush=True)
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(a.cdp)
-        pg = br.contexts[0].pages[0]
+        pg = pick_page(br)   # SF-85：禁止 pages[0]
         if a.dump or not (a.close or a.tabs or a.close_tabs):
             d = dump_visible_dialogs(pg)
             say(f"可见弹窗 {d['n']} 个：")

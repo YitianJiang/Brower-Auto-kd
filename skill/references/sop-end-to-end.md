@@ -9,7 +9,7 @@
 | 项 | 做法 | 验收 |
 |---|---|---|
 | 调试端口 Chrome | `chrome.exe --remote-debugging-port=9222 --user-data-dir=D:\kd-profile`，**人工登录** | `curl -s http://127.0.0.1:9222/json/version` 返回 JSON |
-| 接管页面 | `p.chromium.connect_over_cdp(cdp_url)` → `br.contexts[0].pages[0]` | 拿到 page |
+| 接管页面 | `p.chromium.connect_over_cdp(cdp_url)` → **`pick_page(br)`**（禁用 `pages[0]`，SF-85） | 拿到金蝶页（URL 含 ik3cloud/k3cloud） |
 | 安全护栏 | 不可逆动作（提交/审核/生成凭证）默认在 config 里 `false` | 放行用命令行 `--yes` 临时开，**别改 config** |
 | 现场清场 | 先 `close_all_tabs(keep_names=["销售出库单列表"])` | 标签只剩 1 个，避免"重复同名标签导致过滤落到另一个实例" |
 | 只读摸底 | `KdQuery(page)` 先查一遍现状 | 见 `scripts/kd_query.py` |

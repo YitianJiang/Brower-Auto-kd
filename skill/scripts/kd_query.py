@@ -28,6 +28,50 @@ from __future__ import annotations
 
 from kd_core import eval_all_frames
 
+KD_URL_HINTS = ("ik3cloud.com", "k3cloud")
+
+
+def pick_page(browser):
+    """★ 禁止 `pages[0]`（SF-85）：Chrome「AI 模式」工具栏页会占索引 0。
+
+    按 URL 挑金蝶页：优先主控制台，否则任意金蝶页，最后才退化 pages[0]。
+    2026-12-02 实测 `push_return.py` 用 pages[0] 抓到
+    `chrome://contextual-tasks/*` 空壳页，报「找不到顶部搜索图标」。
+    """
+    ctxs = []
+    try:
+        ctxs = browser.contexts
+    except Exception:  # noqa: BLE001
+        ctxs = []
+    cands = []
+    for ctx in ctxs:
+        try:
+            pgs = ctx.pages
+        except Exception:  # noqa: BLE001
+            continue
+        for pg in pgs:
+            try:
+                u = pg.url or ""
+            except Exception:  # noqa: BLE001
+                continue
+            if any(h in u for h in KD_URL_HINTS):
+                cands.append(pg)
+    for pg in cands:
+        u = pg.url or ""
+        if "BOS_HtmlConsole" in u or "MainPageId" in u:
+            return pg
+    if cands:
+        return cands[0]
+    for ctx in ctxs:
+        try:
+            if ctx.pages:
+                return ctx.pages[0]
+        except Exception:  # noqa: BLE001
+            continue
+    raise RuntimeError("CDP 连接里没有任何可用 page（Chrome 是否还在？）")
+
+
+
 FETCH_JS = """async (a) => {
     const [formId, fieldKeys, filter, top] = a;
     const url = '/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.DynamicFormService'

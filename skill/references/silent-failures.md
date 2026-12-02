@@ -1952,6 +1952,12 @@ AR105-202609-0115 明细 7 行：含税 477,853.12 / 折扣 300.00 / 不含税 4
   否则任意金蝶页，再退化 `pages[0]`。**任何脚本接管浏览器都必须 `pick_page(br)`，禁止 `pages[0]`。**
 - 已替换：`run_batch_20261031.py`（probe/_quota/_go_home/deep_clean/find_ar/selftest）、
   `push_chain.py`、`write_digest*.py`、`clean_tabs.py`、`gl_goto_voucher.py`、`act_invoice.py`、`find_ar.py`。
+- **2026-12-02 又漏一处**：`src/push_return.py` 仍是 `br.contexts[0].pages[0]` →
+  退货下推时报「找不到顶部搜索图标 `.kd-fullsearch-searchicon`」（拿到的是 AI 空壳页）。
+  已改 `pick_page`。同日把技能包内 `scripts/` 里剩下的 `pages[0]`
+  （`kd_verify.py` / `kd_stray.py` / `kd_digest_via_gl.py` / `kd_tab_probe.py`）一并换掉，
+  并把 `pick_page(browser)` 落到 `scripts/kd_query.py`（这些脚本只 import kd_core/kd_query）。
+  ⇒ **新增脚本前先 `grep pages\[0\]` 一遍**；这条规则每漏一处就多一次假故障。
 - 分辨技巧：报「会话不可用 / 无返回 None」而登录明显正常时，**先打印每个 page 的 url 与 title**，
   不要急着重登（重登也修不了）。
 
@@ -1979,6 +1985,8 @@ AR105-202609-0115 明细 7 行：含税 477,853.12 / 折扣 300.00 / 不含税 4
 - 2026-12-01 实测：9 家整批用 `run_in_background` 启动，**跑到第 1 家 18:49:12 戛然而止**，
   日志没有 `[EXIT]` 行、进程树整棵消失（TaskOutput 显示 `Duration: 2m 2s`，`status: failed`）。
   这不是金蝶的问题，是**执行工具的默认 120s 超时**把父进程连同子进程一起掐了。
+  WMI `Win32_Process.Create` 在本机已被安全策略封禁（报「equivalent to Start-Process」），
+  `schtasks /Create` 也报「系统找不到指定的文件」，**两个老办法现在都不能用**。
 - 前台跑只要**显式给 `timeout`（毫秒，最大 600000）就能活过 2 分钟**（150s 探针实测 `DONE`）。
 - 结论：单家长度 ~3-4 分钟 ⇒ **一次前台跑一家**，`--only <客户>`；断点续跑用
   `push_chain.py --ar-no <已生成AR> --step voucher`，**绝不整批重跑**（会推重）。

@@ -204,12 +204,12 @@ def main():
                   "date": a.date or None}]
 
     from playwright.sync_api import sync_playwright  # noqa: E402
-    from kd_query import KdQuery                      # noqa: E402
+    from kd_query import KdQuery, pick_page         # noqa: E402
     say = lambda m: print(m, flush=True)               # noqa: E731
     ok_all = True
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(a.cdp)
-        pg = br.contexts[0].pages[0]
+        pg = pick_page(br)   # SF-85：禁止 pages[0]
         kq = KdQuery(pg)
         for u in units:
             r = verify_unit(kq, u, logger=say)

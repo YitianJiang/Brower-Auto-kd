@@ -33,6 +33,8 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+from kd_query import pick_page  # noqa: E402  SF-85：禁止 pages[0]
+
 # ---------- 页面侧 JS ----------
 JS_TAB_CLICK = """(want) => {
   const vis = e => !!(e && e.getClientRects && e.getClientRects().length);
@@ -268,7 +270,7 @@ def main():
     rc = 0
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(a.cdp)
-        pg = br.contexts[0].pages[0]
+        pg = pick_page(br)   # SF-85：禁止 pages[0]
 
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(700)

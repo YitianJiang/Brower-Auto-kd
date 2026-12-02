@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from kd_core import VIS_JS, eval_all_frames  # noqa: E402
+from kd_query import pick_page  # noqa: E402
 
 DEFAULT_CDP = "http://127.0.0.1:9222"
 
@@ -226,11 +227,7 @@ def main():
     from playwright.sync_api import sync_playwright  # noqa: E402
     with sync_playwright() as p:
         br = p.chromium.connect_over_cdp(a.cdp)
-        pages = [pg for c in br.contexts for pg in c.pages]
-        if not pages:
-            print("调试浏览器里没有页面")
-            return 1
-        page = pages[0]
+        page = pick_page(br)   # SF-85：禁止 pages[0]
         if a.try_ways:
             cmd_try_ways(page)
         elif a.close_orphans:

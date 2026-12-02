@@ -162,7 +162,7 @@ dismiss_floating_hints(page, log)          # 也可在流程开头单独清一�
 ```python
 from playwright.sync_api import sync_playwright
 from kd_core import active_tab
-from kd_query import KdQuery
+from kd_query import KdQuery, pick_page
 from kd_filter import filter_by_bill_nos
 from kd_grid import grid_all_rows, select_rows_by_billno, clear_selection, selected_count
 from kd_combo import fill_combo, fill_date
@@ -171,7 +171,7 @@ from kd_guard import SafetyGuard, assert_allowed        # ★ 红线闸门
 
 with sync_playwright() as p:
     br = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
-    page = br.contexts[0].pages[0]
+    page = pick_page(br)          # ★ 禁止 pages[0]（SF-85：Chrome「AI 模式」页会占索引 0）
     kq = KdQuery(page)
 
     # ★ 先立规矩：任何"删除凭证"路径在入口就被拦（与 config / --yes 无关）

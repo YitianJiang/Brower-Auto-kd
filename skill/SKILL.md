@@ -39,9 +39,10 @@ python scripts/discount_rule.py      # 扣款分摊 + 尾差落最大行
 ```python
 # 3) 接管页面 → 只读核对（零副作用）→ 再动手
 from playwright.sync_api import sync_playwright
-from kd_query import KdQuery                     # scripts/
+from kd_query import KdQuery, pick_page        # scripts/
 with sync_playwright() as p:
-    page = p.chromium.connect_over_cdp("http://127.0.0.1:9222").contexts[0].pages[0]
+    br = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
+    page = pick_page(br)                       # ★ 禁止 pages[0]，见 SF-85
     kq = KdQuery(page)
     print(kq.ar_head("AR105-202609-0005"))
     print("子单数 =", len(kq.ar_children("AR105-202609-0005")))   # 期望 0
